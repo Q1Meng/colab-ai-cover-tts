@@ -18,10 +18,10 @@ venv/
 Thumbs.db
 
 # Runtime & Drive-mounted large weights
-models/
-work/
-in/
-out/
+/models/
+/work/
+/in/
+/out/
 rvc/assets/
 rvc/logs/
 *.ckpt
