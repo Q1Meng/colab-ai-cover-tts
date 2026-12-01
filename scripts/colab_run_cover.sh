@@ -4,6 +4,7 @@ set -euo pipefail
 # 服务器端一键调度 Colab T4 跑 AI 翻唱（S1~S6），针对 3M 上行优化：
 # - 若 --song 为 http(s) URL，直接交由 Colab 云端下载（0 占用服务器带宽）
 # - 若 --song 为大于 10MB 的本地文件，自动用 ffmpeg 压成 320k MP3 后上传
+# - 通过 colab exec 管道执行 Python 代码 + --env 传参（无 30s 超时限制）
 # - 无论成功或异常，退出时通过 trap 自动释放 GPU 会话
 
 COLAB_BIN="${COLAB_BIN:-$HOME/.local/bin/colab}"
@@ -15,6 +16,8 @@ DRIVE_BASE="${DRIVE_BASE:-/content/drive/MyDrive/AI-Song}"
 GPU="${GPU:-T4}"
 SESSION="${SESSION:-cover-$(date +%H%M%S)}"
 KEEP_SESSION="${KEEP_SESSION:-0}"
+MOUNT_DRIVE="${MOUNT_DRIVE:-0}"
+AUTO_SETUP="${AUTO_SETUP:-1}"
 
 SONG=""
 MODEL="dafeiyu.pth"
@@ -62,22 +65,51 @@ trap cleanup EXIT INT TERM
 
 echo "[server] 启动 Colab ($GPU) 会话: $SESSION"
 "$COLAB_BIN" --auth=oauth2 new --gpu "$GPU" -s "$SESSION"
-"$COLAB_BIN" --auth=oauth2 drivemount -s "$SESSION" /content/drive
 
-CLONE_URL="https://github.com/${REPO_SLUG}"
+if [[ "$MOUNT_DRIVE" == "1" ]]; then
+  "$COLAB_BIN" --auth=oauth2 drivemount -s "$SESSION" /content/drive
+fi
+
+BOOTSTRAP_ARGS=(
+  --auth=oauth2 exec -s "$SESSION" --timeout 0
+  --env "REPO_SLUG=$REPO_SLUG"
+  --env "DRIVE_BASE=$DRIVE_BASE"
+  --env "AUTO_SETUP=$AUTO_SETUP"
+)
 if [[ -n "${GITHUB_PAT:-}" ]]; then
-  CLONE_URL="https://x-access-token:${GITHUB_PAT}@github.com/${REPO_SLUG}"
+  BOOTSTRAP_ARGS+=(--env "GITHUB_PAT=$GITHUB_PAT")
 fi
 
-"$COLAB_BIN" --auth=oauth2 exec -s "$SESSION" -- bash -c "
-set -e
-if [ ! -d /content/colab-workflows/.git ]; then
-  git clone --depth 1 '$CLONE_URL' /content/colab-workflows
-else
-  git -C /content/colab-workflows pull --ff-only
-fi
-python3 /content/colab-workflows/scripts/setup_colab.py --drive-base '$DRIVE_BASE' --check-only
-"
+"$COLAB_BIN" "${BOOTSTRAP_ARGS[@]}" <<'PYEOF'
+import os, subprocess, sys
+from pathlib import Path
+
+repo_dir = Path("/content/colab-workflows")
+slug = os.environ["REPO_SLUG"]
+pat = os.environ.get("GITHUB_PAT", "")
+clean_url = f"https://github.com/{slug}"
+clone_url = f"https://x-access-token:{pat}@github.com/{slug}" if pat else clean_url
+
+if not (repo_dir / ".git").exists():
+    subprocess.run(["git", "clone", "--depth", "1", clone_url, str(repo_dir)], check=True)
+    subprocess.run(["git", "-C", str(repo_dir), "remote", "set-url", "origin", clean_url], check=True)
+else:
+    subprocess.run(["git", "-C", str(repo_dir), "pull", "--ff-only", clone_url, "main"], check=True)
+    subprocess.run(["git", "-C", str(repo_dir), "remote", "set-url", "origin", clean_url], check=True)
+
+setup_cmd = [
+    sys.executable,
+    str(repo_dir / "scripts" / "setup_colab.py"),
+    "--drive-base", os.environ["DRIVE_BASE"],
+    "--engines", "",
+]
+if os.environ.get("AUTO_SETUP", "1") == "1":
+    setup_cmd.append("--install-deps")
+else:
+    setup_cmd.append("--check-only")
+
+subprocess.run(setup_cmd, check=True)
+PYEOF
 
 REMOTE_SONG="$SONG"
 if [[ ! "$SONG" =~ ^https?:// ]]; then
@@ -98,19 +130,49 @@ if [[ ! "$SONG" =~ ^https?:// ]]; then
 fi
 
 REMOTE_WORK="/content/cover_out"
-CMD=(python3 /content/colab-workflows/pipeline.py --song "$REMOTE_SONG" --model "$MODEL" --out "$REMOTE_WORK" --key "$KEY" --pitch "$PITCH")
-[[ "$CHORUS" == "1" ]] && CMD+=(--chorus)
-[[ "$START" != "-1" ]] && CMD+=(--start "$START")
-[[ "$DURATION" != "0" ]] && CMD+=(--duration "$DURATION")
-[[ "$VOCALS_ONLY" == "1" ]] && CMD+=(--vocals-only)
-[[ "$NO_KARAOKE" == "1" ]] && CMD+=(--no-karaoke)
-[[ "${OUT##*.}" == "mp3" ]] && CMD+=(--out-mp3)
+OUT_EXT="${OUT##*.}"
+"$COLAB_BIN" --auth=oauth2 exec -s "$SESSION" --timeout 0 \
+  --env "CV_SONG=$REMOTE_SONG" \
+  --env "CV_MODEL=$MODEL" \
+  --env "CV_OUT=$REMOTE_WORK" \
+  --env "CV_KEY=$KEY" \
+  --env "CV_PITCH=$PITCH" \
+  --env "CV_CHORUS=$CHORUS" \
+  --env "CV_START=$START" \
+  --env "CV_DURATION=$DURATION" \
+  --env "CV_VOCALS_ONLY=$VOCALS_ONLY" \
+  --env "CV_NO_KARAOKE=$NO_KARAOKE" \
+  --env "CV_OUT_EXT=$OUT_EXT" <<'PYEOF'
+import os, subprocess, sys
 
-ESCAPED_CMD=$(printf '%q ' "${CMD[@]}")
-"$COLAB_BIN" --auth=oauth2 exec -s "$SESSION" -- bash -lc "export COVER_BASE=/content/colab-workflows; $ESCAPED_CMD"
+os.environ["COVER_BASE"] = "/content/colab-workflows"
+cmd = [
+    sys.executable,
+    "/content/colab-workflows/pipeline.py",
+    "--song", os.environ["CV_SONG"],
+    "--model", os.environ["CV_MODEL"],
+    "--out", os.environ["CV_OUT"],
+    "--key", os.environ["CV_KEY"],
+    "--pitch", os.environ["CV_PITCH"],
+]
+if os.environ.get("CV_CHORUS") == "1":
+    cmd.append("--chorus")
+if os.environ.get("CV_START", "-1") != "-1":
+    cmd.extend(["--start", os.environ["CV_START"]])
+if os.environ.get("CV_DURATION", "0") != "0":
+    cmd.extend(["--duration", os.environ["CV_DURATION"]])
+if os.environ.get("CV_VOCALS_ONLY") == "1":
+    cmd.append("--vocals-only")
+if os.environ.get("CV_NO_KARAOKE") == "1":
+    cmd.append("--no-karaoke")
+if os.environ.get("CV_OUT_EXT") == "mp3":
+    cmd.append("--out-mp3")
+
+subprocess.run(cmd, check=True)
+PYEOF
 
 mkdir -p "$(dirname "$OUT")"
-if [[ "${OUT##*.}" == "mp3" ]]; then
+if [[ "$OUT_EXT" == "mp3" ]]; then
   "$COLAB_BIN" --auth=oauth2 download -s "$SESSION" "$REMOTE_WORK/master.mp3" "$OUT"
 else
   "$COLAB_BIN" --auth=oauth2 download -s "$SESSION" "$REMOTE_WORK/master.wav" "$OUT"

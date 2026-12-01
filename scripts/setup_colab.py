@@ -109,30 +109,32 @@ def ensure_drive_links(drive_base: Path, work_dir: Path):
 
 def install_deps(engines, with_cover=True):
     pip = [sys.executable, "-m", "pip", "install", "-q"]
-    pkgs = list(BASE_PACKAGES) if with_cover else ["soundfile", "huggingface_hub", "yt-dlp"]
-    run_cmd([*pip, *pkgs], allow_fail=True)
+    if with_cover:
+        run_cmd([*pip, *BASE_PACKAGES], allow_fail=True)
+    else:
+        run_cmd([*pip, "soundfile", "huggingface_hub"], allow_fail=False)
 
     deps_dir = Path("/content/deps")
     deps_dir.mkdir(parents=True, exist_ok=True)
 
     if "qwen3" in engines:
-        run_cmd([*pip, "qwen-tts"], allow_fail=True)
+        run_cmd([*pip, "qwen-tts"], allow_fail=False)
 
     if "indextts2" in engines:
         idx_dir = deps_dir / "index-tts"
         if not idx_dir.exists():
-            run_cmd(["git", "clone", "--depth", "1", "https://github.com/index-tts/index-tts.git", str(idx_dir)], allow_fail=True)
+            run_cmd(["git", "clone", "--depth", "1", "https://github.com/index-tts/index-tts.git", str(idx_dir)], allow_fail=False)
         if (idx_dir / "requirements.txt").exists():
-            run_cmd([*pip, "-r", str(idx_dir / "requirements.txt")], allow_fail=True)
+            run_cmd([*pip, "-r", str(idx_dir / "requirements.txt")], allow_fail=False)
         elif idx_dir.exists():
-            run_cmd([*pip, "-e", str(idx_dir), "--no-deps"], allow_fail=True)
+            run_cmd([*pip, "-e", str(idx_dir), "--no-deps"], allow_fail=False)
 
     if "cosyvoice2" in engines:
         cosy_dir = deps_dir / "CosyVoice"
         if not cosy_dir.exists():
-            run_cmd(["git", "clone", "--recursive", "--depth", "1", "https://github.com/FunAudioLLM/CosyVoice.git", str(cosy_dir)], allow_fail=True)
+            run_cmd(["git", "clone", "--recursive", "--depth", "1", "https://github.com/FunAudioLLM/CosyVoice.git", str(cosy_dir)], allow_fail=False)
         if (cosy_dir / "requirements.txt").exists():
-            run_cmd([*pip, "-r", str(cosy_dir / "requirements.txt")], allow_fail=True)
+            run_cmd([*pip, "-r", str(cosy_dir / "requirements.txt")], allow_fail=False)
 
 
 def download_models(drive_base: Path, work_dir: Path, engines):
@@ -144,6 +146,9 @@ def download_models(drive_base: Path, work_dir: Path, engines):
             continue
         repo_id, rel_dir = HF_TTS_MODELS[eng]
         local_dir = target_root / rel_dir
+        if local_dir.exists() and _dir_size_mb(local_dir) > 10.0:
+            print(f"[hf] 模型已缓存，跳过下载: {local_dir} ({_dir_size_mb(local_dir):.1f} MB)", flush=True)
+            continue
         local_dir.mkdir(parents=True, exist_ok=True)
         print(f"[hf] 开始下载 {repo_id} -> {local_dir}", flush=True)
         snapshot_download(repo_id=repo_id, local_dir=str(local_dir))
