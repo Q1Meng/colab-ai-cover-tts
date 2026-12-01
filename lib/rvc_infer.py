@@ -110,7 +110,7 @@ def _save_vc_output(opt, out_path):
         audio = np.ascontiguousarray(audio, dtype=np.float32)
         sr = 44100
 
-    sf.write(str(out_path), audio, sr, subtype="PCM_16")
+    sf.write(str(out_path), audio, sr, subtype="FLOAT")
     return sr
 
 

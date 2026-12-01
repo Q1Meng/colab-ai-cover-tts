@@ -21,8 +21,9 @@ def get_index_path_from_model(sid):
 
 
 def _load_contentvec_transformers(config):
+    import torch
     import torch.nn as nn
-    from transformers import HubertModel
+    from transformers import HubertConfig, HubertModel
 
     class HubertModelWithFinalProj(HubertModel):
         def __init__(self, hf_config):
@@ -40,7 +41,49 @@ def _load_contentvec_transformers(config):
             return (hs, None)
 
     model_id = os.environ.get("CONTENTVEC_DIR") or "lengyue233/content-vec-best"
-    hubert_model = HubertModelWithFinalProj.from_pretrained(model_id)
+    hf_config = HubertConfig.from_pretrained(model_id)
+    hubert_model = HubertModelWithFinalProj(hf_config)
+
+    local_bin = os.path.join(model_id, "pytorch_model.bin")
+    if os.path.isdir(model_id) and os.path.exists(local_bin):
+        bin_path = local_bin
+    else:
+        from huggingface_hub import hf_hub_download
+
+        bin_path = hf_hub_download(repo_id=model_id, filename="pytorch_model.bin")
+
+    sd = torch.load(bin_path, map_location="cpu", weights_only=False)
+    if isinstance(sd, dict) and "state_dict" in sd and isinstance(sd["state_dict"], dict):
+        sd = sd["state_dict"]
+
+    model_keys = set(hubert_model.state_dict().keys())
+    remapped_sd = {}
+    for k, v in sd.items():
+        new_k = k
+        if k.endswith(".weight_g"):
+            cand = k[: -len(".weight_g")] + ".parametrizations.weight.original0"
+            if cand in model_keys:
+                new_k = cand
+        elif k.endswith(".weight_v"):
+            cand = k[: -len(".weight_v")] + ".parametrizations.weight.original1"
+            if cand in model_keys:
+                new_k = cand
+        elif k.endswith(".parametrizations.weight.original0"):
+            cand = k[: -len(".parametrizations.weight.original0")] + ".weight_g"
+            if cand in model_keys:
+                new_k = cand
+        elif k.endswith(".parametrizations.weight.original1"):
+            cand = k[: -len(".parametrizations.weight.original1")] + ".weight_v"
+            if cand in model_keys:
+                new_k = cand
+        remapped_sd[new_k] = v
+
+    missing, unexpected = hubert_model.load_state_dict(remapped_sd, strict=False)
+    real_missing = [k for k in missing if k != "masked_spec_embed"]
+    print(f"[hubert] loaded content-vec-best: missing={missing} unexpected={unexpected}", flush=True)
+    if real_missing:
+        raise RuntimeError(f"ContentVec missing critical weights: {real_missing}")
+
     hubert_model = hubert_model.to(config.device)
     if config.is_half:
         hubert_model = hubert_model.half()

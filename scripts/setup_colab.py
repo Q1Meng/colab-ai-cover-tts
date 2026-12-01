@@ -37,6 +37,8 @@ BASE_PACKAGES = [
     "timm",
     "segmentation_models_pytorch",
     "huggingface_hub",
+    "loralib",
+    "hyper-connections",
     "yt-dlp",
     "faiss-cpu",
     "rvc-python",
