@@ -228,7 +228,7 @@ def 混音(inst, lead, harm, out, *, profile="standard", target_lufs=-14.0, voca
     vjson = Path(str(out)).with_suffix(".verify.json")
     vscript = LIB / "verify_mix.py"
     if vscript.exists():
-        run([PY, str(vscript), "--wav", str(out), "--json", str(vjson),
+        run([PY, str(vscript), str(out), "--json", str(vjson),
              "--target-lufs", str(target_lufs)], "S6 验收")
     verdict = {}
     if vjson.exists():
@@ -453,6 +453,9 @@ def main():
         master_mp3 = out / "master.mp3"
         run([ff, "-y", "-i", str(master), "-b:a", "320k", str(master_mp3)], "导出 320k MP3")
 
+    checks = verdict.get("checks") or []
+    verify_ok = all(bool(c.get("pass")) for c in checks) if checks else verdict.get("ok")
+    dur_sec = (verdict.get("target") or {}).get("seconds") or verdict.get("duration") or 0
     result = {
         "ok": master.exists(),
         "master": str(master),
@@ -461,8 +464,8 @@ def main():
         "inst": str(inst) if inst else None,
         "harm": str(harm) if harm else None,
         "verify": str(master.with_suffix(".verify.json")),
-        "verifyOk": verdict.get("ok"),
-        "durationSec": round(float(verdict.get("duration", 0) or 0), 2),
+        "verifyOk": verify_ok,
+        "durationSec": round(float(dur_sec), 2),
         "key": a.key,
         "model": str(model_path),
         "mode": "cover",
