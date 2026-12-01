@@ -17,6 +17,8 @@ import argparse
 import os
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 DEFAULT_DRIVE_BASE = "/content/drive/MyDrive/AI-Song"
@@ -49,10 +51,20 @@ HF_TTS_MODELS = {
 
 def run_cmd(cmd, *, allow_fail=False):
     print(f"[setup] $ {' '.join(str(x) for x in cmd)}", flush=True)
-    p = subprocess.run([str(x) for x in cmd], check=False)
-    if p.returncode != 0 and not allow_fail:
-        raise RuntimeError(f"命令失败 (exit={p.returncode}): {' '.join(str(x) for x in cmd)}")
-    return p.returncode == 0
+    proc = subprocess.Popen(
+        [str(x) for x in cmd],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        print(line, end="", flush=True)
+    rc = proc.wait()
+    if rc != 0 and not allow_fail:
+        raise RuntimeError(f"命令失败 (exit={rc}): {' '.join(str(x) for x in cmd)}")
+    return rc == 0
 
 
 def check_gpu():
@@ -151,7 +163,18 @@ def download_models(drive_base: Path, work_dir: Path, engines):
             continue
         local_dir.mkdir(parents=True, exist_ok=True)
         print(f"[hf] 开始下载 {repo_id} -> {local_dir}", flush=True)
-        snapshot_download(repo_id=repo_id, local_dir=str(local_dir))
+        done = threading.Event()
+
+        def _beat():
+            while not done.wait(15.0):
+                print(f"[hf] downloading {repo_id}...", flush=True)
+
+        t = threading.Thread(target=_beat, daemon=True)
+        t.start()
+        try:
+            snapshot_download(repo_id=repo_id, local_dir=str(local_dir))
+        finally:
+            done.set()
         print(f"[hf] 完成 {repo_id}", flush=True)
 
 

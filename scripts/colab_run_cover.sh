@@ -81,8 +81,38 @@ if [[ -n "${GITHUB_PAT:-}" ]]; then
 fi
 
 "$COLAB_BIN" "${BOOTSTRAP_ARGS[@]}" <<'PYEOF'
-import os, subprocess, sys
+import os, subprocess, sys, threading
 from pathlib import Path
+
+def run_stream(cmd):
+    proc = subprocess.Popen(
+        [str(x) for x in cmd],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    done = threading.Event()
+
+    def _reader():
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            print(line, end="", flush=True)
+        done.set()
+
+    def _beat():
+        while not done.wait(15.0):
+            print("[colab-keepalive] running...", flush=True)
+
+    rt = threading.Thread(target=_reader, daemon=True)
+    bt = threading.Thread(target=_beat, daemon=True)
+    rt.start()
+    bt.start()
+    rc = proc.wait()
+    rt.join()
+    done.set()
+    if rc != 0:
+        raise RuntimeError(f"Command failed (exit={rc}): {cmd}")
 
 repo_dir = Path("/content/colab-workflows")
 slug = os.environ["REPO_SLUG"]
@@ -91,11 +121,11 @@ clean_url = f"https://github.com/{slug}"
 clone_url = f"https://x-access-token:{pat}@github.com/{slug}" if pat else clean_url
 
 if not (repo_dir / ".git").exists():
-    subprocess.run(["git", "clone", "--depth", "1", clone_url, str(repo_dir)], check=True)
-    subprocess.run(["git", "-C", str(repo_dir), "remote", "set-url", "origin", clean_url], check=True)
+    run_stream(["git", "clone", "--depth", "1", clone_url, str(repo_dir)])
+    run_stream(["git", "-C", str(repo_dir), "remote", "set-url", "origin", clean_url])
 else:
-    subprocess.run(["git", "-C", str(repo_dir), "pull", "--ff-only", clone_url, "main"], check=True)
-    subprocess.run(["git", "-C", str(repo_dir), "remote", "set-url", "origin", clean_url], check=True)
+    run_stream(["git", "-C", str(repo_dir), "pull", "--ff-only", clone_url, "main"])
+    run_stream(["git", "-C", str(repo_dir), "remote", "set-url", "origin", clean_url])
 
 setup_cmd = [
     sys.executable,
@@ -108,7 +138,7 @@ if os.environ.get("AUTO_SETUP", "1") == "1":
 else:
     setup_cmd.append("--check-only")
 
-subprocess.run(setup_cmd, check=True)
+run_stream(setup_cmd)
 PYEOF
 
 REMOTE_SONG="$SONG"
@@ -143,7 +173,37 @@ OUT_EXT="${OUT##*.}"
   --env "CV_VOCALS_ONLY=$VOCALS_ONLY" \
   --env "CV_NO_KARAOKE=$NO_KARAOKE" \
   --env "CV_OUT_EXT=$OUT_EXT" <<'PYEOF'
-import os, subprocess, sys
+import os, subprocess, sys, threading
+
+def run_stream(cmd):
+    proc = subprocess.Popen(
+        [str(x) for x in cmd],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    done = threading.Event()
+
+    def _reader():
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            print(line, end="", flush=True)
+        done.set()
+
+    def _beat():
+        while not done.wait(15.0):
+            print("[colab-keepalive] running...", flush=True)
+
+    rt = threading.Thread(target=_reader, daemon=True)
+    bt = threading.Thread(target=_beat, daemon=True)
+    rt.start()
+    bt.start()
+    rc = proc.wait()
+    rt.join()
+    done.set()
+    if rc != 0:
+        raise RuntimeError(f"Command failed (exit={rc}): {cmd}")
 
 os.environ["COVER_BASE"] = "/content/colab-workflows"
 cmd = [
@@ -168,7 +228,7 @@ if os.environ.get("CV_NO_KARAOKE") == "1":
 if os.environ.get("CV_OUT_EXT") == "mp3":
     cmd.append("--out-mp3")
 
-subprocess.run(cmd, check=True)
+run_stream(cmd)
 PYEOF
 
 mkdir -p "$(dirname "$OUT")"
