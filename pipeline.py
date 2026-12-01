@@ -22,6 +22,8 @@ import sys
 import time
 from pathlib import Path
 
+os.environ.setdefault("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "1")
+
 BASE = Path(os.environ.get("COVER_BASE") or Path(__file__).resolve().parent)
 LIB = BASE / "lib"
 RVC_ROOT = Path(os.environ.get("RVC_ROOT") or (BASE / "rvc"))

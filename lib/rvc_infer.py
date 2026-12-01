@@ -23,6 +23,8 @@ import sys
 import time
 from pathlib import Path
 
+os.environ.setdefault("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "1")
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 RVC_ROOT = Path(os.environ.get("RVC_ROOT") or (BASE_DIR / "rvc"))
 
@@ -70,7 +72,8 @@ def _resolve_model_into_weight_root(model):
 
 
 def _save_vc_output(opt, out_path):
-    """兼容不同 RVC 版本 vc_single 的返回值：(sr, audio)、bytes 或文件路径。"""
+    """兼容不同 RVC 版本 vc_single 的返回值，并统一标准化为 44.1kHz 立体声 PCM_16（满足 mix.py）。"""
+    import librosa
     import numpy as np
     import soundfile as sf
 
@@ -79,28 +82,36 @@ def _save_vc_output(opt, out_path):
 
     if isinstance(opt, tuple) and len(opt) == 2:
         sr, audio = opt
-        audio = np.asarray(audio)
-        if audio.dtype != np.float32:
-            if np.issubdtype(audio.dtype, np.integer):
-                audio = audio.astype(np.float32) / 32768.0
-            else:
-                audio = audio.astype(np.float32)
-        sf.write(str(out_path), audio, int(sr), subtype="PCM_16")
-        return int(sr)
+        sr = int(sr)
+        audio = np.asarray(audio, dtype=np.float32)
+    elif isinstance(opt, (bytes, bytearray)):
+        audio, sr = sf.read(io.BytesIO(opt), dtype="float32", always_2d=False)
+        sr = int(sr)
+    elif isinstance(opt, (str, Path)) and Path(opt).exists():
+        audio, sr = sf.read(str(opt), dtype="float32", always_2d=False)
+        sr = int(sr)
+    else:
+        raise RuntimeError(f"换声返回格式异常: {type(opt)}")
 
-    if isinstance(opt, (bytes, bytearray)):
-        audio, sr = sf.read(io.BytesIO(opt), always_2d=False)
-        sf.write(str(out_path), audio, int(sr), subtype="PCM_16")
-        return int(sr)
+    peak = float(np.max(np.abs(audio))) if audio.size else 0.0
+    if peak > 1.5:
+        audio = audio / 32768.0
+        peak = float(np.max(np.abs(audio))) if audio.size else 0.0
+    if peak > 1.0:
+        audio = audio / peak * 0.99
 
-    if isinstance(opt, (str, Path)) and Path(opt).exists():
-        src_p = Path(opt)
-        if src_p.resolve() != out_path.resolve():
-            shutil.copy2(src_p, out_path)
-        info = sf.info(str(out_path))
-        return int(info.samplerate)
+    if audio.ndim == 1:
+        audio = np.stack([audio, audio], axis=1)
 
-    raise RuntimeError(f"换声返回格式异常: {type(opt)}")
+    if sr != 44100:
+        audio = librosa.resample(
+            np.ascontiguousarray(audio.T), orig_sr=sr, target_sr=44100
+        ).T
+        audio = np.ascontiguousarray(audio, dtype=np.float32)
+        sr = 44100
+
+    sf.write(str(out_path), audio, sr, subtype="PCM_16")
+    return sr
 
 
 class NativeRVCConverter:
@@ -111,49 +122,61 @@ class NativeRVCConverter:
         if str(RVC_ROOT) not in sys.path:
             sys.path.insert(0, str(RVC_ROOT))
 
-        from configs.config import Config
-        from infer.modules.vc.modules import VC
+        prev_cwd = os.getcwd()
+        os.chdir(str(RVC_ROOT))
+        try:
+            from configs.config import Config
+            from infer.modules.vc.modules import VC
 
-        self.device = device
-        self.is_half = bool(is_half) and device.startswith("cuda")
-        self.config = Config()
-        self.config.device = device
-        self.config.is_half = self.is_half
-        self._vc_cls = VC
-        self._vc = None
+            self.device = device
+            self.is_half = bool(is_half) and device.startswith("cuda")
+            self.config = Config()
+            self.config.device = device
+            self.config.is_half = self.is_half
+            self._vc_cls = VC
+            self._vc = None
+        finally:
+            os.chdir(prev_cwd)
 
     def convert(self, src, model, out, index="", pitch=0, f0="rmvpe",
                 index_rate=0.75, protect=0.33, filter_radius=3, rms_mix=0.25):
-        if self._vc is None:
-            self._vc = self._vc_cls(self.config)
-
+        src_abs = str(Path(src).resolve())
+        out_abs = str(Path(out).resolve())
         _, model_path = _resolve_model_into_weight_root(model)
         idx = ""
         if index:
             idx_path = Path(index)
-            idx = str(idx_path) if idx_path.exists() else str(idx_path.name)
+            idx = str(idx_path.resolve()) if idx_path.exists() else str(idx_path.name)
 
-        self._vc.get_vc(str(model_path.name))
-        t0 = time.time()
-        _, opt = self._vc.vc_single(
-            0,
-            str(src),
-            int(pitch),
-            None,
-            str(f0),
-            idx,
-            "",
-            float(index_rate),
-            int(filter_radius),
-            0,
-            float(rms_mix),
-            float(protect),
-        )
-        dt = time.time() - t0
-        sr = _save_vc_output(opt, out)
+        prev_cwd = os.getcwd()
+        os.chdir(str(RVC_ROOT))
+        try:
+            if self._vc is None:
+                self._vc = self._vc_cls(self.config)
+            self._vc.get_vc(str(model_path.name))
+            t0 = time.time()
+            _, opt = self._vc.vc_single(
+                0,
+                src_abs,
+                int(pitch),
+                None,
+                str(f0),
+                idx,
+                "",
+                float(index_rate),
+                int(filter_radius),
+                0,
+                float(rms_mix),
+                float(protect),
+            )
+            dt = time.time() - t0
+        finally:
+            os.chdir(prev_cwd)
+
+        sr = _save_vc_output(opt, out_abs)
         return {
             "backend": "native",
-            "out": str(out),
+            "out": out_abs,
             "seconds": round(dt, 2),
             "sr": int(sr),
             "model": str(model_path.name),

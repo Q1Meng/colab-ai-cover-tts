@@ -8,14 +8,26 @@ logger = logging.getLogger(__name__)
 from functools import lru_cache
 from time import time as ttime
 
-import faiss
+try:
+    import faiss
+except ImportError:
+    faiss = None
 import librosa
 import numpy as np
-import parselmouth
-import pyworld
+try:
+    import parselmouth
+except ImportError:
+    parselmouth = None
+try:
+    import pyworld
+except ImportError:
+    pyworld = None
 import torch
 import torch.nn.functional as F
-import torchcrepe
+try:
+    import torchcrepe
+except ImportError:
+    torchcrepe = None
 from scipy import signal
 
 now_dir = os.getcwd()
