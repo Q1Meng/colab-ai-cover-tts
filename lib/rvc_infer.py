@@ -1,0 +1,268 @@
+# -*- coding: utf-8 -*-
+"""Colab 翻唱流水线 —— 换声（RVC）
+
+支持两种后端（--backend）：
+  - auto（默认）：优先尝试原生 RVC（rvc/ 源码 + fairseq），若缺少 fairseq 等依赖则自动降级到 rvc-python
+  - native：强制使用仓库自带 rvc/ 源码
+  - rvc-python：强制使用 rvc-python 包（Python 3.12+ 无 fairseq 时的备选方案）
+
+T4 兼容：默认强制 fp16（Turing 架构不支持 bf16），传 --fp32 可切全精度。
+
+用法：
+    python lib/rvc_infer.py --model dafeiyu.pth --src in.wav --out out.wav \
+        [--index xxx.index] [--pitch 0] [--f0 rmvpe] [--index-rate 0.75] \
+        [--protect 0.33] [--backend auto]
+"""
+
+import argparse
+import io
+import json
+import os
+import shutil
+import sys
+import time
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+RVC_ROOT = Path(os.environ.get("RVC_ROOT") or (BASE_DIR / "rvc"))
+
+
+def _load_env():
+    """注入 RVC 需要的环境变量，避免 get_index_path_from_model() 拿到 None。"""
+    env_file = RVC_ROOT / ".env"
+    if env_file.exists():
+        for raw in env_file.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k, v = k.strip(), v.strip().strip('"').strip("'")
+            if not k:
+                continue
+            if v and not os.path.isabs(v) and not v.startswith(("http", "localhost", "127.")):
+                candidate = RVC_ROOT / v
+                if candidate.exists():
+                    v = str(candidate)
+            os.environ.setdefault(k, v)
+
+    os.environ.setdefault("weight_root", str(RVC_ROOT / "assets" / "weights"))
+    os.environ.setdefault("index_root", str(RVC_ROOT / "logs"))
+    os.environ.setdefault("outside_index_root", str(RVC_ROOT / "assets" / "indices"))
+    os.environ.setdefault("rmvpe_root", str(RVC_ROOT / "assets" / "rmvpe"))
+    os.environ.setdefault("weight_uvr5_root", str(RVC_ROOT / "assets" / "uvr5_weights"))
+    os.environ.setdefault("IPEX_AVAILABLE", "0")
+
+
+def _resolve_model_into_weight_root(model):
+    """确保模型位于 weight_root 下，返回 (绝对路径, weight_root 内的目标路径)。"""
+    model_abs = Path(model).resolve()
+    if not model_abs.exists():
+        raise FileNotFoundError(f"找不到 RVC 模型文件: {model_abs}")
+
+    weight_root = Path(os.environ["weight_root"])
+    if model_abs.parent.resolve() != weight_root.resolve():
+        dst = weight_root / model_abs.name
+        if not dst.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(model_abs, dst)
+        return model_abs, dst
+    return model_abs, model_abs
+
+
+def _save_vc_output(opt, out_path):
+    """兼容不同 RVC 版本 vc_single 的返回值：(sr, audio)、bytes 或文件路径。"""
+    import numpy as np
+    import soundfile as sf
+
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    if isinstance(opt, tuple) and len(opt) == 2:
+        sr, audio = opt
+        audio = np.asarray(audio)
+        if audio.dtype != np.float32:
+            if np.issubdtype(audio.dtype, np.integer):
+                audio = audio.astype(np.float32) / 32768.0
+            else:
+                audio = audio.astype(np.float32)
+        sf.write(str(out_path), audio, int(sr), subtype="PCM_16")
+        return int(sr)
+
+    if isinstance(opt, (bytes, bytearray)):
+        audio, sr = sf.read(io.BytesIO(opt), always_2d=False)
+        sf.write(str(out_path), audio, int(sr), subtype="PCM_16")
+        return int(sr)
+
+    if isinstance(opt, (str, Path)) and Path(opt).exists():
+        src_p = Path(opt)
+        if src_p.resolve() != out_path.resolve():
+            shutil.copy2(src_p, out_path)
+        info = sf.info(str(out_path))
+        return int(info.samplerate)
+
+    raise RuntimeError(f"换声返回格式异常: {type(opt)}")
+
+
+class NativeRVCConverter:
+    """基于仓库自带 rvc/ 源码的惰性加载换声器。"""
+
+    def __init__(self, device="cuda:0", is_half=True):
+        _load_env()
+        if str(RVC_ROOT) not in sys.path:
+            sys.path.insert(0, str(RVC_ROOT))
+
+        from configs.config import Config
+        from infer.modules.vc.modules import VC
+
+        self.device = device
+        self.is_half = bool(is_half) and device.startswith("cuda")
+        self.config = Config()
+        self.config.device = device
+        self.config.is_half = self.is_half
+        self._vc_cls = VC
+        self._vc = None
+
+    def convert(self, src, model, out, index="", pitch=0, f0="rmvpe",
+                index_rate=0.75, protect=0.33, filter_radius=3, rms_mix=0.25):
+        if self._vc is None:
+            self._vc = self._vc_cls(self.config)
+
+        _, model_path = _resolve_model_into_weight_root(model)
+        idx = ""
+        if index:
+            idx_path = Path(index)
+            idx = str(idx_path) if idx_path.exists() else str(idx_path.name)
+
+        self._vc.get_vc(str(model_path.name))
+        t0 = time.time()
+        _, opt = self._vc.vc_single(
+            0,
+            str(src),
+            int(pitch),
+            None,
+            str(f0),
+            idx,
+            "",
+            float(index_rate),
+            int(filter_radius),
+            0,
+            float(rms_mix),
+            float(protect),
+        )
+        dt = time.time() - t0
+        sr = _save_vc_output(opt, out)
+        return {
+            "backend": "native",
+            "out": str(out),
+            "seconds": round(dt, 2),
+            "sr": int(sr),
+            "model": str(model_path.name),
+        }
+
+
+def _convert_with_rvc_python(src, model, out, *, device="cuda:0", index="",
+                             pitch=0, f0="rmvpe", index_rate=0.75,
+                             protect=0.33, filter_radius=3, rms_mix=0.25):
+    """使用 rvc-python 作为 Python 3.12+ 无 fairseq 环境下的换声后端。"""
+    import inspect
+    import soundfile as sf
+    from rvc_python.infer import RVCInference
+
+    model_abs = Path(model).resolve()
+    if not model_abs.exists():
+        raise FileNotFoundError(f"找不到 RVC 模型文件: {model_abs}")
+
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    rvc = RVCInference(device=device)
+
+    load_sig = inspect.signature(rvc.load_model)
+    load_kw = {}
+    if index and Path(index).exists() and "index_path" in load_sig.parameters:
+        load_kw["index_path"] = str(Path(index).resolve())
+    rvc.load_model(str(model_abs), **load_kw)
+
+    params_fn = getattr(rvc, "set_params", None)
+    if callable(params_fn):
+        params_fn(
+            f0method=str(f0),
+            f0up_key=int(pitch),
+            index_rate=float(index_rate),
+            filter_radius=int(filter_radius),
+            rms_mix_rate=float(rms_mix),
+            protect=float(protect),
+        )
+
+    t0 = time.time()
+    rvc.infer_file(str(src), str(out))
+    dt = time.time() - t0
+    info = sf.info(str(out))
+    return {
+        "backend": "rvc-python",
+        "out": str(out),
+        "seconds": round(dt, 2),
+        "sr": int(info.samplerate),
+        "model": str(model_abs.name),
+    }
+
+
+def _gpu_mem_str():
+    import torch
+
+    if not torch.cuda.is_available():
+        return "CPU"
+    used = torch.cuda.memory_allocated() / 1024**3
+    total = torch.cuda.get_device_properties(0).total_memory / 1024**3
+    return f"{used:.2f}/{total:.1f} GB"
+
+
+def main():
+    ap = argparse.ArgumentParser(description="RVC 歌声换声（支持 native 与 rvc-python 自动回退）")
+    ap.add_argument("--model", required=True, help="音色 .pth 路径")
+    ap.add_argument("--src", required=True, help="输入干声 wav")
+    ap.add_argument("--out", required=True, help="输出 wav")
+    ap.add_argument("--index", default="", help=".index 文件（可选）")
+    ap.add_argument("--pitch", type=int, default=0, help="升降半音")
+    ap.add_argument("--f0", default="rmvpe", choices=["rmvpe", "harvest", "pm", "crepe", "fcpe"])
+    ap.add_argument("--index-rate", type=float, default=0.75)
+    ap.add_argument("--protect", type=float, default=0.33)
+    ap.add_argument("--filter-radius", type=int, default=3)
+    ap.add_argument("--rms-mix", type=float, default=0.25)
+    ap.add_argument("--fp32", action="store_true", help="强制 fp32（慢但更稳）")
+    ap.add_argument("--backend", default="auto", choices=["auto", "native", "rvc-python"],
+                    help="换声后端：auto 优先 native，缺 fairseq 时自动回退 rvc-python")
+    a = ap.parse_args()
+
+    import torch
+
+    device = "cuda:0" if torch.cuda.is_available() else "cpu"
+    print(f"[rvc] device={device} torch={torch.__version__} backend={a.backend}", flush=True)
+    if device.startswith("cuda"):
+        print(f"[rvc] GPU={torch.cuda.get_device_name(0)}", flush=True)
+
+    result = None
+    if a.backend in ("auto", "native"):
+        try:
+            conv = NativeRVCConverter(device=device, is_half=not a.fp32)
+            result = conv.convert(
+                src=a.src, model=a.model, out=a.out, index=a.index,
+                pitch=a.pitch, f0=a.f0, index_rate=a.index_rate, protect=a.protect,
+                filter_radius=a.filter_radius, rms_mix=a.rms_mix,
+            )
+        except (ImportError, ModuleNotFoundError) as e:
+            if a.backend == "native":
+                raise
+            print(f"[rvc] native RVC unavailable ({e}), falling back to rvc-python", flush=True)
+
+    if result is None:
+        result = _convert_with_rvc_python(
+            src=a.src, model=a.model, out=a.out, device=device, index=a.index,
+            pitch=a.pitch, f0=a.f0, index_rate=a.index_rate, protect=a.protect,
+            filter_radius=a.filter_radius, rms_mix=a.rms_mix,
+        )
+
+    print(f"[rvc] 完成 ({result['backend']}) {result['seconds']}s  显存 {_gpu_mem_str()}", flush=True)
+    print(json.dumps({"ok": True, **result}, ensure_ascii=False), flush=True)
+
+
+if __name__ == "__main__":
+    main()

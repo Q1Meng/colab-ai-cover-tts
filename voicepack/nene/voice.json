@@ -1,0 +1,9 @@
+{
+  "engine": "qwen3",
+  "desc": "宁宁 · Qwen3-TTS 克隆版（草薙宁宁声优音色，支持 instruct 情感控制）。中文参考音 9.34 秒，来自 MomoyamaSawa/GPT-SoVITS_KusanagiNene。split=clause：长文本按句切，配合引擎侧音色特征缓存，避免中段换声。",
+  "ref": "voicepack/nene/01.wav",
+  "ref_text": "大家好，我是宁宁。我中文还不是很熟练，但是希望大家能喜欢我的声音，喵喵喵！",
+  "frozen": false,
+  "strict": true,
+  "split": "clause"
+}

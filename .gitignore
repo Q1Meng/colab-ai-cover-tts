@@ -1,0 +1,38 @@
+# Secrets & local env
+.env
+*.pem
+*.key
+*token*
+*secret*
+keyring*
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Runtime & Drive-mounted large weights
+models/
+work/
+in/
+out/
+rvc/assets/
+rvc/logs/
+*.ckpt
+*.pth
+*.pt
+*.bin
+*.safetensors
+*.onnx
+*.index
+*.mp3
+*.flac
+*.m4a
+*.wav
+!voicepack/**/*.wav
