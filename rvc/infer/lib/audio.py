@@ -1,14 +1,26 @@
-import platform, os
-import ffmpeg
+import os
+import platform
+import shutil
+import subprocess
 import numpy as np
-import av
-from io import BytesIO
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-FFMPEG_PATH = os.path.join(BASE_DIR, "ffmpeg.exe")
+
+
+def _resolve_ffmpeg():
+    """Find ffmpeg binary cross-platform (PATH first, Windows local fallback)."""
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    win_bin = os.path.join(BASE_DIR, "ffmpeg.exe")
+    if os.path.exists(win_bin):
+        return win_bin
+    raise RuntimeError("找不到 ffmpeg 可执行文件，请先安装 ffmpeg")
 
 
 def wav2(i, o, format):
+    import av
+
     inp = av.open(i, "rb")
     if format == "m4a":
         format = "mp4"
@@ -34,26 +46,42 @@ def wav2(i, o, format):
 def load_audio(file, sr):
     if not file:
         raise RuntimeError("未选择音频文件，请上传音频后再试")
-    
+
     try:
         file = clean_path(file)
         if not file:
             raise RuntimeError("音频文件路径无效")
-        
-        out, err = (
-            ffmpeg.input(file, threads=0)
-            .output("-", format="f32le", acodec="pcm_f32le", ac=1, ar=sr)
-            .run(cmd=[FFMPEG_PATH, "-nostdin"], capture_stdout=True, capture_stderr=True, overwrite_output=True)
+
+        ffmpeg_bin = _resolve_ffmpeg()
+        proc = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-nostdin",
+                "-threads",
+                "0",
+                "-i",
+                file,
+                "-f",
+                "f32le",
+                "-acodec",
+                "pcm_f32le",
+                "-ac",
+                "1",
+                "-ar",
+                str(sr),
+                "-",
+            ],
+            capture_output=True,
         )
-        if err:
-            print(f"ffmpeg stderr: {err.decode('utf-8', errors='ignore')}")
-    except ffmpeg._run.Error as e:
-        err_msg = e.stderr.decode('utf-8', errors='ignore') if e.stderr else str(e)
-        raise RuntimeError(f"Failed to load audio: {err_msg}")
+        if proc.returncode != 0:
+            err_msg = proc.stderr.decode("utf-8", errors="ignore") if proc.stderr else f"exit {proc.returncode}"
+            raise RuntimeError(f"Failed to load audio: {err_msg}")
+    except RuntimeError:
+        raise
     except Exception as e:
         raise RuntimeError(f"Failed to load audio: {e}")
 
-    return np.frombuffer(out, np.float32).flatten()
+    return np.frombuffer(proc.stdout, np.float32).flatten()
 
 
 def clean_path(path_str):
