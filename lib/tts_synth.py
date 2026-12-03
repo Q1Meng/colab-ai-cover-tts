@@ -31,56 +31,56 @@ from pathlib import Path
 
 BASE_DIR = Path(os.environ.get("COVER_BASE") or Path(__file__).resolve().parent.parent)
 
-# CosyVoice2 原生副语言/拟声标签，必须保留在台词正文内，不能当成情绪切换头
+# CosyVoice2 native paralinguistic tags (kept inline in text, not treated as emotion headers)
 PARALINGUISTIC_TAGS = {"laughter", "breath", "sigh", "cough", "gasp"}
 
-# IndexTTS2 8 维情感向量顺序:
+# IndexTTS2 8-dim emotion vector order:
 # [happy, angry, sad, afraid, disgusted, melancholic, surprised, calm]
 EMOTION_VECTORS = {
-    "开心": [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    "笑": [0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    "兴奋": [0.85, 0.0, 0.0, 0.0, 0.0, 0.0, 0.35, 0.0],
-    "生气": [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    "愤怒": [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    "不耐烦": [0.0, 0.7, 0.0, 0.0, 0.25, 0.0, 0.0, 0.0],
-    "难过": [0.0, 0.0, 1.0, 0.0, 0.0, 0.3, 0.0, 0.0],
-    "悲伤": [0.0, 0.0, 1.0, 0.0, 0.0, 0.35, 0.0, 0.0],
-    "委屈": [0.0, 0.0, 0.75, 0.15, 0.0, 0.45, 0.0, 0.0],
-    "害怕": [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.2, 0.0],
-    "紧张": [0.0, 0.0, 0.0, 0.75, 0.0, 0.0, 0.1, 0.0],
-    "厌恶": [0.0, 0.15, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
-    "嫌弃": [0.0, 0.1, 0.0, 0.0, 0.85, 0.0, 0.0, 0.0],
-    "敷衍": [0.0, 0.0, 0.0, 0.0, 0.4, 0.2, 0.0, 0.4],
-    "低落": [0.0, 0.0, 0.35, 0.0, 0.0, 1.0, 0.0, 0.0],
-    "叹气": [0.0, 0.0, 0.25, 0.0, 0.0, 0.85, 0.0, 0.15],
-    "疲惫": [0.0, 0.0, 0.2, 0.0, 0.0, 0.8, 0.0, 0.2],
-    "惊讶": [0.15, 0.0, 0.0, 0.1, 0.0, 0.0, 1.0, 0.0],
-    "平静": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
-    "温柔": [0.25, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.85],
-    "认真": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9],
-    "小声": [0.0, 0.0, 0.0, 0.15, 0.0, 0.15, 0.0, 0.8],
+    "happy": [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    "laugh": [0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    "excited": [0.85, 0.0, 0.0, 0.0, 0.0, 0.0, 0.35, 0.0],
+    "angry": [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    "furious": [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    "impatient": [0.0, 0.7, 0.0, 0.0, 0.25, 0.0, 0.0, 0.0],
+    "sad": [0.0, 0.0, 1.0, 0.0, 0.0, 0.3, 0.0, 0.0],
+    "sorrow": [0.0, 0.0, 1.0, 0.0, 0.0, 0.35, 0.0, 0.0],
+    "aggrieved": [0.0, 0.0, 0.75, 0.15, 0.0, 0.45, 0.0, 0.0],
+    "afraid": [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.2, 0.0],
+    "nervous": [0.0, 0.0, 0.0, 0.75, 0.0, 0.0, 0.1, 0.0],
+    "disgusted": [0.0, 0.15, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+    "contempt": [0.0, 0.1, 0.0, 0.0, 0.85, 0.0, 0.0, 0.0],
+    "perfunctory": [0.0, 0.0, 0.0, 0.0, 0.4, 0.2, 0.0, 0.4],
+    "melancholic": [0.0, 0.0, 0.35, 0.0, 0.0, 1.0, 0.0, 0.0],
+    "sigh": [0.0, 0.0, 0.25, 0.0, 0.0, 0.85, 0.0, 0.15],
+    "tired": [0.0, 0.0, 0.2, 0.0, 0.0, 0.8, 0.0, 0.2],
+    "surprised": [0.15, 0.0, 0.0, 0.1, 0.0, 0.0, 1.0, 0.0],
+    "calm": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+    "gentle": [0.25, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.85],
+    "serious": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.9],
+    "whisper": [0.0, 0.0, 0.0, 0.15, 0.0, 0.15, 0.0, 0.8],
 }
 
 EMOTION_INSTRUCTS = {
-    "笑": "用带着笑意、自然轻松的语气说这句话",
-    "开心": "用轻快、开心的语气说这句话",
-    "兴奋": "用兴奋、略带激动、语速稍快的语气说这句话",
-    "温柔": "用温柔、轻柔、有亲和力的语气说这句话",
-    "小声": "用压低声音、像说悄悄话一样的语气说这句话",
-    "敷衍": "用敷衍、懒散、略微拖长音的语气说这句话",
-    "不耐烦": "用不耐烦、略显焦躁的语气说这句话",
-    "生气": "用生气、语调偏硬的语气说这句话",
-    "愤怒": "用愤怒、情绪强烈爆发的语气说这句话",
-    "认真": "用认真、平稳、吐字清晰的语气说这句话",
-    "惊讶": "用惊讶、语调突然升高的语气说这句话",
-    "叹气": "用带着轻声叹息、有些疲惫的语气说这句话",
-    "难过": "用难过、低沉、略微哽咽的语气说这句话",
-    "悲伤": "用悲伤、沉重的语气说这句话",
-    "委屈": "用委屈、带着哭腔的语气说这句话",
-    "低落": "用情绪低落、有气无力的语气说这句话",
-    "害怕": "用害怕、颤抖、声音发紧的语气说这句话",
-    "紧张": "用紧张、语速微促、气息不稳的语气说这句话",
-    "平静": "用平静、自然放松的语气说这句话",
+    "laugh": "Speak in a light, smiling, and relaxed tone",
+    "happy": "Speak in a cheerful and happy tone",
+    "excited": "Speak in an excited, energetic, and slightly faster tone",
+    "gentle": "Speak in a gentle, soft, and warm tone",
+    "whisper": "Speak in a lowered, quiet whispering tone",
+    "perfunctory": "Speak in a casual, lazy, slightly drawn-out tone",
+    "impatient": "Speak in an impatient and slightly irritable tone",
+    "angry": "Speak in an angry and firm tone",
+    "furious": "Speak in a furious, intense, and explosive tone",
+    "serious": "Speak in a serious, steady, and articulate tone",
+    "surprised": "Speak in a surprised tone with a sudden rise in pitch",
+    "sigh": "Speak with a soft sigh and a slightly tired tone",
+    "sad": "Speak in a sad, low, slightly choked-up tone",
+    "sorrow": "Speak in a sorrowful and heavy tone",
+    "aggrieved": "Speak in an aggrieved tone on the verge of tears",
+    "melancholic": "Speak in a melancholic and low-energy tone",
+    "afraid": "Speak in a frightened, trembling, tense voice",
+    "nervous": "Speak in a nervous tone with slightly hurried, unsteady breath",
+    "calm": "Speak in a calm, natural, and relaxed tone",
 }
 
 DEFAULT_MODEL_DIRS = {
@@ -103,14 +103,14 @@ def _resolve_path(p):
 
 
 def build_instruct(emotion, intensity=0.6, custom_instruct=""):
-    """把预设情绪词或自由自然语言情绪描述组装成 instruct；不再静默丢弃自由描述。"""
+    """Build an instruct string from preset emotion tags or free-form description."""
     if custom_instruct and str(custom_instruct).strip():
         return str(custom_instruct).strip()
     if not emotion or not str(emotion).strip():
         return None
 
     raw = str(emotion).strip()
-    words = [x.strip() for x in re.split(r"[,，、/|\s]+", raw) if x.strip()]
+    words = [x.strip().lower() for x in re.split(r"[,，、/|\s]+", raw) if x.strip()]
     hits = []
     unmatched = []
     for w in words:
@@ -123,11 +123,10 @@ def build_instruct(emotion, intensity=0.6, custom_instruct=""):
     if hits:
         parts = [EMOTION_INSTRUCTS[h] for h in hits[:2]]
         if unmatched:
-            parts.append("并带有" + "、".join(unmatched))
-        line = "，".join(parts)
+            parts.append("with a hint of " + ", ".join(unmatched))
+        line = "; ".join(parts)
     else:
-        # 保留自由自然语言描述，不再静默返回 None
-        line = raw if ("语气" in raw or "声音" in raw) else f"用{raw}的语气说这句话"
+        line = raw if ("tone" in raw.lower() or "voice" in raw.lower()) else f"Speak in a {raw} tone"
 
     try:
         iv = float(intensity)
@@ -135,17 +134,17 @@ def build_instruct(emotion, intensity=0.6, custom_instruct=""):
         iv = 0.6
     iv = min(1.2, max(0.0, iv))
     if iv >= 0.85:
-        line = f"{line}，情绪更强烈明显一些"
+        line = f"{line}, with strong and expressive emotion"
     elif iv <= 0.35:
-        line = f"{line}，情绪克制内敛一些"
+        line = f"{line}, with restrained and subtle emotion"
     return line
 
 
 def emotion_to_vector(emotion):
-    """将中文情绪词映射为 IndexTTS2 的 8 维情感向量，无法匹配时返回 None（改走 emo_text）。"""
+    """Map emotion tags to IndexTTS2's 8-dim emotion vector; returns None if unmatched."""
     if not emotion or not str(emotion).strip():
         return None
-    words = [x.strip() for x in re.split(r"[,，、/|\s]+", str(emotion)) if x.strip()]
+    words = [x.strip().lower() for x in re.split(r"[,，、/|\s]+", str(emotion)) if x.strip()]
     vec = [0.0] * 8
     matched = 0
     for w in words:
