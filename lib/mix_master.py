@@ -512,18 +512,18 @@ def run(args) -> dict:
 
 
 def main():
-    ap = argparse.ArgumentParser(description="完整混音+母带链")
+    ap = argparse.ArgumentParser(description="Full 3-track mixing and mastering chain")
     ap.add_argument("--target", dest="target_lufs", type=float,
-                    default=PARAMS["target_lufs"], help="目标 LUFS（默认 -14）")
-    ap.add_argument("--out", default=None, help="输出 wav 路径")
-    ap.add_argument("--no-reverb", action="store_true", help="关闭人声混响")
-    ap.add_argument("--no-deesser", action="store_true", help="关闭去齿音")
+                    default=PARAMS["target_lufs"], help="Target LUFS (default -14)")
+    ap.add_argument("--out", default=None, help="Output wav path")
+    ap.add_argument("--no-reverb", action="store_true", help="Disable vocal reverb")
+    ap.add_argument("--no-deesser", action="store_true", help="Disable split-band de-esser")
     ap.add_argument("--profile", default="standard", choices=list(PROFILES),
-                    help="参数档位（lowband-safe = 低音段保护，换声素材推荐）")
+                    help="Preset profile (lowband-safe recommended for converted vocals)")
     ap.add_argument("--p", action="append", metavar="SEC.KEY=VALUE",
-                    help="覆盖任意参数，如 --p master.lowshelf_db=0（可重复）")
+                    help="Override parameter, e.g. --p master.lowshelf_db=0 (repeatable)")
     ap.add_argument("--set", action="append", metavar="KEY=PATH",
-                    help="覆盖输入轨路径，如 inst=D:\\x.wav")
+                    help="Override input track path, e.g. inst=/path/to/inst.wav")
     args = ap.parse_args()
     run(args)
 

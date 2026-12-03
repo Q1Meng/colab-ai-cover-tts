@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# 服务器端一键调度 Colab T4 跑多引擎真实情绪 TTS，跑完自动拉回音频并释放 GPU。
-# 通过 colab exec 管道执行 Python 代码（避免 -- bash -c 误用与 30s 默认超时），
-# 并使用 --env 传递敏感凭据（GITHUB_PAT）与台词参数。
+# Remote Colab T4 runner for multi-engine emotional TTS:
+# - Streams Python execution over colab exec (--timeout 0) with 15s keepalive heartbeats
+# - Automatically downloads output audio and stops the Colab GPU session on exit
 
 COLAB_BIN="${COLAB_BIN:-$HOME/.local/bin/colab}"
-export HTTP_PROXY="${HTTP_PROXY:-http://127.0.0.1:7890}"
-export HTTPS_PROXY="${HTTPS_PROXY:-http://127.0.0.1:7890}"
 
-REPO_SLUG="${REPO_SLUG:-Q1Meng/1.git}"
+REPO_SLUG="${REPO_SLUG:-Q1Meng/colab-ai-cover-tts.git}"
 DRIVE_BASE="${DRIVE_BASE:-/content/drive/MyDrive/AI-Song}"
 GPU="${GPU:-T4}"
 SESSION="${SESSION:-tts-$(date +%H%M%S)}"
@@ -22,7 +20,7 @@ TEXT_FILE=""
 SCRIPT_JSON=""
 ENGINE="auto"
 MODEL="1.7B"
-VOICE_PACK="nene"
+VOICE_PACK=""
 REF=""
 REF_TEXT=""
 EMOTION=""
@@ -47,12 +45,12 @@ while [[ $# -gt 0 ]]; do
     --emo-ref) EMO_REF="$2"; shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
     -s|--session) SESSION="$2"; shift 2 ;;
-    *) echo "未知参数: $1" >&2; exit 2 ;;
+    *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 
 if [[ -z "$TEXT" && -z "$TEXT_FILE" && -z "$SCRIPT_JSON" ]]; then
-  echo "用法: $0 --text \"[温柔]你好[开心:0.85]出发吧\" [--engine auto|indextts2|cosyvoice2|qwen3] [--model 1.7B|0.6B] [--voice-pack nene] [--out ./tts_out.wav]" >&2
+  echo "Usage: $0 --text \"[gentle]Hello[happy:0.85]Let's go\" [--engine auto|indextts2|cosyvoice2|qwen3] [--model 1.7B|0.6B] [--ref ref.wav] [--out ./tts_out.wav]" >&2
   exit 2
 fi
 
@@ -63,7 +61,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-echo "[server] 启动 Colab ($GPU) 会话: $SESSION"
+echo "[server] Starting Colab ($GPU) session: $SESSION"
 "$COLAB_BIN" --auth=oauth2 new --gpu "$GPU" -s "$SESSION"
 
 if [[ "$MOUNT_DRIVE" == "1" ]]; then
@@ -248,4 +246,4 @@ PYEOF
 
 mkdir -p "$(dirname "$OUT")"
 "$COLAB_BIN" --auth=oauth2 download -s "$SESSION" "$REMOTE_OUT" "$OUT"
-echo "[server] TTS 完成并已拉回: $OUT"
+echo "[server] TTS finished and downloaded: $OUT"

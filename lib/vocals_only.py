@@ -1,16 +1,14 @@
-"""纯清唱后处理：把 DDSP 换声输出的干声做成可听的清唱成品。
+"""Vocals-only mastering chain: cleans, de-esses, compresses, and normalizes dry converted vocals.
 
-为什么要单独一条链（不复用 mix.py）：
-  mix.py 是**三轨混音母带**链，硬性要求 inst/lead/harm 三条轨齐全，
-  里的 inst.carve（给伴奏让位）、glue 压缩、三轨求和这些步骤对纯人声没意义，
-  硬套反而会把声音压扁。纯清唱只需要四件事：
+Why a separate chain from `mix.py`:
+  `mix.py` is a 3-track mastering chain requiring `inst`, `lead`, and `harm`.
+  Vocals-only output only needs four steps:
+    1. 90 Hz high-pass filter to remove low-end rumble
+    2. Split-band de-esser around 5.5 kHz
+    3. Gentle vocal compression
+    4. LUFS normalization (-14 LUFS) + true-peak brickwall limiter (-1 dBTP)
 
-    1. 高通 90Hz      —— 去掉换声模型带出来的低频隆隆声（实测 DDSP 输出最脏的段就在 20~80Hz）
-    2. 去齿音         —— 合成齿音比真人尖，不压会很扎
-    3. 轻度压缩       —— 清唱没有伴奏托底，动态过大会忽大忽小
-    4. LUFS 归一+限幅 —— 和语音条响度对齐（-14 LUFS），峰值压到 -1 dBTP 防削波
-
-用法：
+Usage:
   python vocals_only.py --src lead.wav --out master.wav [--target -14]
 """
 import argparse
@@ -33,16 +31,13 @@ SR = 44100
 
 PARAMS = {
     "hpf_hz": 90.0,
-    # 去齿音：5500Hz 附近窄带压 3dB，比全带压缩温和
     "deess_hz": 5500.0,
     "deess_db": -3.0,
     "deess_q": 1.2,
-    # 清唱动态大：阈值 -18、比率 2.5:1，比混音链更积极一点
     "comp_thr_db": -18.0,
     "comp_ratio": 2.5,
     "comp_attack_ms": 10.0,
     "comp_release_ms": 150.0,
-    # 轻微空气感（清唱容易闷）
     "air_hz": 9000.0,
     "air_db": 1.0,
     "ceiling_db": -1.0,

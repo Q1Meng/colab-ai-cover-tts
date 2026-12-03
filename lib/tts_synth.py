@@ -1,20 +1,20 @@
 # -*- coding: utf-8 -*-
-"""Colab 语音合成工作流 —— 多引擎真实情绪 TTS（IndexTTS2 / CosyVoice2 / Qwen3-TTS）
+"""Colab Emotional TTS Workflow — Unified Multi-Engine Runner (IndexTTS2 / CosyVoice2 / Qwen3-TTS).
 
-特点：
-  1. 多引擎统一入口（--engine auto|indextts2|cosyvoice2|qwen3）：
-     - indextts2：音色与情感解耦，支持 8 维 emo_vector / emo_alpha / 自由情感文本 / 参考情感音频
-     - cosyvoice2：0.5B 超轻量，支持 [laughter]/[breath]/<strong> 等拟声呼吸标签与自然语言 instruct2
-     - qwen3：保留 1.7B-Base/CustomVoice，支持自由 instruct、音色缓存、多情绪参考音频池
-  2. 剧本级分段情绪切换：
-     支持行内标签 `[温柔] 没关系，下次注意。[开心:0.85] 我们走吧[laughter]！`
-     以及 `--script-json` 结构化台本，按情绪逐段合成后再用标点感知停顿自然拼接。
-  3. 音色包自动加载（--voice-pack nene）：
-     自动读取 `<BASE>/voicepack/<name>/voice.json`，支持可选 `"emotions"` 多情绪参考音池。
+Features:
+  1. Unified entry point (--engine auto|indextts2|cosyvoice2|qwen3):
+     - indextts2: speaker/emotion disentanglement with 8-dim emo_vector, emo_alpha, or emo_ref
+     - cosyvoice2: lightweight 0.5B model with [laughter]/[breath] tags and natural-language instruct2
+     - qwen3: 1.7B-Base/CustomVoice with instruct control, prompt caching, and emotion reference pools
+  2. Clause-level emotion switching:
+     Supports inline tags like `[gentle] No worries. [happy:0.85] Let's go[laughter]!`
+     and `--script-json` structured scripts with punctuation-aware pauses.
+  3. Optional voice pack loading (--voice-pack <name>):
+     Reads `<BASE>/voicepack/<name>/voice.json` if present, or pass `--ref` directly.
 
-用法：
-    python lib/tts_synth.py --text "[温柔] 你好呀。[开心:0.85] 今天天气真好[laughter]！" \
-        --voice-pack nene --engine auto --out out.wav
+Usage:
+    python lib/tts_synth.py --text "[gentle] Hello. [happy:0.85] Nice to meet you[laughter]!" \
+        --ref ref.wav --engine auto --out out.wav
 """
 
 import argparse
@@ -617,18 +617,18 @@ def main():
                     help="TTS 引擎，默认 auto 按 indextts2 -> cosyvoice2 -> qwen3 探测")
     ap.add_argument("--model", default="1.7B", choices=["0.6B", "1.7B", "1.7B-custom"],
                     help="Qwen3-TTS 模型规格")
-    ap.add_argument("--model-dir", default="", help="覆盖默认模型目录")
-    ap.add_argument("--voice-pack", default="", help="音色包名（读取 voicepack/<name>/voice.json）")
-    ap.add_argument("--ref", default="", help="参考音频 wav")
-    ap.add_argument("--ref-text", default="", help="参考音频逐字文本")
-    ap.add_argument("--voice", default="", help="Qwen3 CustomVoice 内置音色名")
-    ap.add_argument("--emotion", default="", help="默认情绪（支持预设词或自由描述）")
-    ap.add_argument("--intensity", type=float, default=0.6, help="情绪强度（0.0 ~ 1.2）")
-    ap.add_argument("--instruct", default="", help="自由情绪指令文本")
-    ap.add_argument("--emo-ref", default="", help="IndexTTS2 情绪参考音频（音色与情绪解耦）")
+    ap.add_argument("--model-dir", default="", help="Override default model directory")
+    ap.add_argument("--voice-pack", default="", help="Voice pack name (reads voicepack/<name>/voice.json)")
+    ap.add_argument("--ref", default="", help="Reference audio wav path")
+    ap.add_argument("--ref-text", default="", help="Transcript of reference audio")
+    ap.add_argument("--voice", default="", help="Built-in Qwen3 CustomVoice speaker name")
+    ap.add_argument("--emotion", default="", help="Default emotion (preset tag or free-form description)")
+    ap.add_argument("--intensity", type=float, default=0.6, help="Emotion intensity (0.0 ~ 1.2)")
+    ap.add_argument("--instruct", default="", help="Free-form emotion instruction text")
+    ap.add_argument("--emo-ref", default="", help="IndexTTS2 emotion reference audio path")
     ap.add_argument("--lang", default="Chinese")
     ap.add_argument("--split", default="clause", choices=["clause", "none"])
-    ap.add_argument("--gap-ms", type=int, default=100, help="句间基础停顿（毫秒）")
+    ap.add_argument("--gap-ms", type=int, default=100, help="Base pause between clauses in ms")
     a = ap.parse_args()
 
     pack = load_voice_pack(a.voice_pack) if a.voice_pack else {}
@@ -661,7 +661,7 @@ def main():
         if not raw_text and a.text_file:
             raw_text = Path(a.text_file).read_text(encoding="utf-8")
         if not raw_text or not raw_text.strip():
-            print(json.dumps({"ok": False, "error": "请提供 --text、--text-file 或 --script-json"}, ensure_ascii=False))
+            print(json.dumps({"ok": False, "error": "Provide --text, --text-file, or --script-json"}, ensure_ascii=False))
             sys.exit(2)
         segments = parse_script(raw_text, default_emotion=a.emotion, default_intensity=a.intensity, split=a.split)
         for seg in segments:
@@ -671,7 +671,7 @@ def main():
                 seg["emo_ref"] = a.emo_ref
 
     if not segments:
-        print(json.dumps({"ok": False, "error": "没有可合成的内容"}, ensure_ascii=False))
+        print(json.dumps({"ok": False, "error": "No synthesizable segments found"}, ensure_ascii=False))
         sys.exit(1)
 
     engine = _detect_engine(a.engine, a.model_dir)

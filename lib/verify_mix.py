@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""verify_mix.py —— 混音/母带成品的客观验收工具
+"""verify_mix.py — Objective QA tool for mixed/mastered WAV outputs.
 
-对一条成品 WAV 出「可判读」的指标表，并可（用 --ref）与参考版本逐项对比。
-验收项：目标响度、真峰值上限、动态保留（波峰因数）、频谱分布、立体声相关度。
+Checks target loudness (LUFS), true peak ceiling, crest factor, LRA, spectral distribution,
+and stereo correlation, with optional comparison against a reference WAV (--ref).
 
-用法:
-  python verify_mix.py 成品.wav
-  python verify_mix.py 成品.wav --ref 旧版.wav --target-lufs -14 --json result.json
+Usage:
+  python verify_mix.py master.wav
+  python verify_mix.py master.wav --ref ref.wav --target-lufs -14 --json result.json
 """
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def load(path: str):
 
 
 def true_peak_db(y: np.ndarray, oversample: int = 4, block: int = 2_000_000) -> float:
-    """分块线性过采样，取真峰值近似（避免整段 4x 插值的内存峰值）。"""
+    """Chunked linear oversampling to approximate true peak without large memory spikes."""
     y = np.asarray(y, dtype=np.float64)
     if y.ndim == 1:
         y = y[:, None]
@@ -72,7 +72,7 @@ def band_energy(y: np.ndarray, sr: int):
 
 def loudness_range(y: np.ndarray, sr: int, win_s: float = 3.0,
                    hop_s: float = 1.0):
-    """EBU R128 式动态范围 LRA：短时(3s)响度的 10%~95% 分位差。"""
+    """EBU R128-style LRA: 10th-95th percentile spread of 3s short-term loudness."""
     mono = y.mean(axis=1) if y.ndim > 1 else y
     meter = pyln.Meter(sr)
     win, hop = int(win_s * sr), int(hop_s * sr)
@@ -117,25 +117,25 @@ def analyze(path: str) -> dict:
 def show(a: dict, ref: dict | None, target_lufs: float) -> list:
     checks = []
     print("=" * 66)
-    print("成品: %s   (%.1f s)" % (a["path"], a["seconds"]))
+    print("Output: %s   (%.1f s)" % (a["path"], a["seconds"]))
     print("-" * 66)
-    hdr = "%-14s %12s" % ("指标", "实测")
+    hdr = "%-16s %12s" % ("Metric", "Measured")
     if ref:
-        hdr += " %12s %10s" % ("参考版", "差异")
+        hdr += " %12s %10s" % ("Reference", "Delta")
     print(hdr)
     rows = [
-        ("响度 LUFS", "lufs", "%.2f"),
-        ("峰值 dBFS", "peak_db", "%.2f"),
-        ("真峰值 dBTP", "true_peak_db", "%.2f"),
+        ("Loudness LUFS", "lufs", "%.2f"),
+        ("Peak dBFS", "peak_db", "%.2f"),
+        ("True Peak dBTP", "true_peak_db", "%.2f"),
         ("RMS dBFS", "rms_db", "%.2f"),
-        ("波峰因数 dB", "crest_db", "%.2f"),
-        ("动态范围 LRA dB", "lra", "%.2f"),
-        ("频谱质心 Hz", "centroid_hz", "%.1f"),
-        ("立体声相关", "stereo_corr", "%.3f"),
+        ("Crest Factor dB", "crest_db", "%.2f"),
+        ("LRA dB", "lra", "%.2f"),
+        ("Centroid Hz", "centroid_hz", "%.1f"),
+        ("Stereo Corr", "stereo_corr", "%.3f"),
     ]
     for label, key, fmt in rows:
         v = a.get(key)
-        line = "%-14s %12s" % (label, "n/a" if v is None else fmt % v)
+        line = "%-16s %12s" % (label, "n/a" if v is None else fmt % v)
         if ref:
             rv = ref.get(key)
             line += " %12s" % ("n/a" if rv is None else fmt % rv)
@@ -146,8 +146,8 @@ def show(a: dict, ref: dict | None, target_lufs: float) -> list:
         print(line)
 
     print("-" * 66)
-    print("频段能量占比 (%)")
-    print("  %-16s %10s" % ("频段", "实测") + (" %10s" % "参考版" if ref else ""))
+    print("Band Energy (%)")
+    print("  %-16s %10s" % ("Band", "Measured") + (" %10s" % "Reference" if ref else ""))
     for name, _, _ in BANDS:
         line = "  %-16s %10.2f" % (name, a["bands_pct"][name])
         if ref:
@@ -155,35 +155,35 @@ def show(a: dict, ref: dict | None, target_lufs: float) -> list:
         print(line)
 
     print("-" * 66)
-    print("验收判定")
+    print("Verification Checks")
     items = [
-        ("目标响度", "%.2f LUFS" % a["lufs"], "%.1f ±0.5" % target_lufs,
+        ("Target Loudness", "%.2f LUFS" % a["lufs"], "%.1f +/-0.5" % target_lufs,
          abs(a["lufs"] - target_lufs) <= 0.5),
-        ("真峰值上限", "%.2f dBTP" % a["true_peak_db"], "≤ -1.0",
+        ("True Peak Limit", "%.2f dBTP" % a["true_peak_db"], "<= -1.0",
          a["true_peak_db"] <= -1.0),
-        ("动态保留(crest)", "%.2f dB" % a["crest_db"],
-         ("≥ %.2f（参考）" % ref["crest_db"]) if ref else "≥ 12.0",
+        ("Crest Factor", "%.2f dB" % a["crest_db"],
+         (">= %.2f (ref)" % ref["crest_db"]) if ref else ">= 12.0",
          (a["crest_db"] >= ref["crest_db"] - 0.2) if ref else (a["crest_db"] >= 12.0)),
     ]
     if a.get("lra") is not None:
         items.append((
-            "动态范围(LRA)", "%.2f dB" % a["lra"],
-            ("≥ %.2f（参考）" % ref["lra"]) if (ref and ref.get("lra")) else "报告项",
+            "LRA", "%.2f dB" % a["lra"],
+            (">= %.2f (ref)" % ref["lra"]) if (ref and ref.get("lra")) else "Report only",
             (a["lra"] >= ref["lra"] - 0.2) if (ref and ref.get("lra")) else True))
     if a["stereo_corr"] is not None:
-        items.append(("立体声宽度", "%.3f" % a["stereo_corr"], "0.20 ~ 0.95",
+        items.append(("Stereo Width", "%.3f" % a["stereo_corr"], "0.20 ~ 0.95",
                       0.20 <= a["stereo_corr"] <= 0.95))
     for label, val, goal, ok in items:
         tag = "PASS" if ok else "WARN"
-        print("  [%s] %-12s 实测 %-16s 目标 %s" % (tag, label, val, goal))
+        print("  [%s] %-15s measured %-16s target %s" % (tag, label, val, goal))
         checks.append({"item": label, "value": val, "goal": goal, "pass": bool(ok)})
     return checks
 
 
 def main():
-    ap = argparse.ArgumentParser(description="混音成品客观验收")
-    ap.add_argument("target", help="待验收的 wav")
-    ap.add_argument("--ref", default=None, help="参考版本 wav（通常是旧版）")
+    ap = argparse.ArgumentParser(description="Objective QA verification for mixed/mastered audio")
+    ap.add_argument("target", help="WAV file to verify")
+    ap.add_argument("--ref", default=None, help="Optional reference WAV")
     ap.add_argument("--target-lufs", dest="target_lufs", type=float, default=-14.0)
     ap.add_argument("--json", dest="json_out", default=None)
     args = ap.parse_args()

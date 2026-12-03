@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
-"""Colab 翻唱流水线 —— 换声（RVC）
+"""RVC singing voice conversion wrapper for the Colab cover pipeline.
 
-支持两种后端（--backend）：
-  - auto（默认）：优先尝试原生 RVC（rvc/ 源码 + fairseq），若缺少 fairseq 等依赖则自动降级到 rvc-python
-  - native：强制使用仓库自带 rvc/ 源码
-  - rvc-python：强制使用 rvc-python 包（Python 3.12+ 无 fairseq 时的备选方案）
+Supports two backends (--backend):
+  - auto (default): tries native RVC (`rvc/` with fairseq or transformers ContentVec), falling back to `rvc-python`
+  - native: uses the repository's `rvc/` source code
+  - rvc-python: uses the `rvc-python` package
 
-T4 兼容：默认强制 fp16（Turing 架构不支持 bf16），传 --fp32 可切全精度。
+T4 compatibility: defaults to fp16 (Turing does not support bf16); pass --fp32 for full precision.
 
-用法：
-    python lib/rvc_infer.py --model dafeiyu.pth --src in.wav --out out.wav \
-        [--index xxx.index] [--pitch 0] [--f0 rmvpe] [--index-rate 0.75] \
+Usage:
+    python lib/rvc_infer.py --model voice.pth --src in.wav --out out.wav \
+        [--index voice.index] [--pitch 0] [--f0 rmvpe] [--index-rate 0.75] \
         [--protect 0.33] [--backend auto]
 """
 
@@ -30,7 +30,7 @@ RVC_ROOT = Path(os.environ.get("RVC_ROOT") or (BASE_DIR / "rvc"))
 
 
 def _load_env():
-    """注入 RVC 需要的环境变量，避免 get_index_path_from_model() 拿到 None。"""
+    """Populate required RVC environment variables so get_index_path_from_model() never gets None."""
     env_file = RVC_ROOT / ".env"
     if env_file.exists():
         for raw in env_file.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -56,10 +56,10 @@ def _load_env():
 
 
 def _resolve_model_into_weight_root(model):
-    """确保模型位于 weight_root 下，返回 (绝对路径, weight_root 内的目标路径)。"""
+    """Ensure model lives under weight_root; returns (abs_path, target_path_in_weight_root)."""
     model_abs = Path(model).resolve()
     if not model_abs.exists():
-        raise FileNotFoundError(f"找不到 RVC 模型文件: {model_abs}")
+        raise FileNotFoundError(f"RVC model not found: {model_abs}")
 
     weight_root = Path(os.environ["weight_root"])
     if model_abs.parent.resolve() != weight_root.resolve():
@@ -72,7 +72,7 @@ def _resolve_model_into_weight_root(model):
 
 
 def _save_vc_output(opt, out_path):
-    """兼容不同 RVC 版本 vc_single 的返回值，并统一标准化为 44.1kHz 立体声 PCM_16（满足 mix.py）。"""
+    """Normalize vc_single output across RVC variants and resample to 44.1 kHz stereo FLOAT."""
     import librosa
     import numpy as np
     import soundfile as sf
@@ -91,7 +91,7 @@ def _save_vc_output(opt, out_path):
         audio, sr = sf.read(str(opt), dtype="float32", always_2d=False)
         sr = int(sr)
     else:
-        raise RuntimeError(f"换声返回格式异常: {type(opt)}")
+        raise RuntimeError(f"Unexpected RVC output type: {type(opt)}")
 
     peak = float(np.max(np.abs(audio))) if audio.size else 0.0
     if peak > 1.5:
@@ -115,7 +115,7 @@ def _save_vc_output(opt, out_path):
 
 
 class NativeRVCConverter:
-    """基于仓库自带 rvc/ 源码的惰性加载换声器。"""
+    """Lazy-loaded native RVC converter backed by repository `rvc/` source."""
 
     def __init__(self, device="cuda:0", is_half=True):
         _load_env()
@@ -186,14 +186,14 @@ class NativeRVCConverter:
 def _convert_with_rvc_python(src, model, out, *, device="cuda:0", index="",
                              pitch=0, f0="rmvpe", index_rate=0.75,
                              protect=0.33, filter_radius=3, rms_mix=0.25):
-    """使用 rvc-python 作为 Python 3.12+ 无 fairseq 环境下的换声后端。"""
+    """Fallback converter using rvc-python."""
     import inspect
     import soundfile as sf
     from rvc_python.infer import RVCInference
 
     model_abs = Path(model).resolve()
     if not model_abs.exists():
-        raise FileNotFoundError(f"找不到 RVC 模型文件: {model_abs}")
+        raise FileNotFoundError(f"RVC model not found: {model_abs}")
 
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     rvc = RVCInference(device=device)
@@ -239,20 +239,20 @@ def _gpu_mem_str():
 
 
 def main():
-    ap = argparse.ArgumentParser(description="RVC 歌声换声（支持 native 与 rvc-python 自动回退）")
-    ap.add_argument("--model", required=True, help="音色 .pth 路径")
-    ap.add_argument("--src", required=True, help="输入干声 wav")
-    ap.add_argument("--out", required=True, help="输出 wav")
-    ap.add_argument("--index", default="", help=".index 文件（可选）")
-    ap.add_argument("--pitch", type=int, default=0, help="升降半音")
+    ap = argparse.ArgumentParser(description="RVC singing voice conversion (native + rvc-python fallback)")
+    ap.add_argument("--model", required=True, help="Voice model .pth path")
+    ap.add_argument("--src", required=True, help="Input dry vocal wav")
+    ap.add_argument("--out", required=True, help="Output wav")
+    ap.add_argument("--index", default="", help="Optional .index file")
+    ap.add_argument("--pitch", type=int, default=0, help="Pitch shift in semitones")
     ap.add_argument("--f0", default="rmvpe", choices=["rmvpe", "harvest", "pm", "crepe", "fcpe"])
     ap.add_argument("--index-rate", type=float, default=0.75)
     ap.add_argument("--protect", type=float, default=0.33)
     ap.add_argument("--filter-radius", type=int, default=3)
     ap.add_argument("--rms-mix", type=float, default=0.25)
-    ap.add_argument("--fp32", action="store_true", help="强制 fp32（慢但更稳）")
+    ap.add_argument("--fp32", action="store_true", help="Force fp32 inference")
     ap.add_argument("--backend", default="auto", choices=["auto", "native", "rvc-python"],
-                    help="换声后端：auto 优先 native，缺 fairseq 时自动回退 rvc-python")
+                    help="Inference backend")
     a = ap.parse_args()
 
     import torch
@@ -283,7 +283,7 @@ def main():
             filter_radius=a.filter_radius, rms_mix=a.rms_mix,
         )
 
-    print(f"[rvc] 完成 ({result['backend']}) {result['seconds']}s  显存 {_gpu_mem_str()}", flush=True)
+    print(f"[rvc] done ({result['backend']}) {result['seconds']}s  VRAM {_gpu_mem_str()}", flush=True)
     print(json.dumps({"ok": True, **result}, ensure_ascii=False), flush=True)
 
 

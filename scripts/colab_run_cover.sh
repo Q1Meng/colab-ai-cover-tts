@@ -1,17 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# 服务器端一键调度 Colab T4 跑 AI 翻唱（S1~S6），针对 3M 上行优化：
-# - 若 --song 为 http(s) URL，直接交由 Colab 云端下载（0 占用服务器带宽）
-# - 若 --song 为大于 10MB 的本地文件，自动用 ffmpeg 压成 320k MP3 后上传
-# - 通过 colab exec 管道执行 Python 代码 + --env 传参（无 30s 超时限制）
-# - 无论成功或异常，退出时通过 trap 自动释放 GPU 会话
+# Remote Colab T4 runner for the AI cover pipeline (S1-S6):
+# - Fetches http(s) --song URLs directly inside Colab to save upload bandwidth
+# - Compresses local audio >10MB to 320k MP3 via ffmpeg before uploading
+# - Streams Python execution over colab exec (--timeout 0) with 15s keepalive heartbeats
+# - Automatically stops the Colab GPU session on exit via trap
 
 COLAB_BIN="${COLAB_BIN:-$HOME/.local/bin/colab}"
-export HTTP_PROXY="${HTTP_PROXY:-http://127.0.0.1:7890}"
-export HTTPS_PROXY="${HTTPS_PROXY:-http://127.0.0.1:7890}"
 
-REPO_SLUG="${REPO_SLUG:-Q1Meng/1.git}"
+REPO_SLUG="${REPO_SLUG:-Q1Meng/colab-ai-cover-tts.git}"
 DRIVE_BASE="${DRIVE_BASE:-/content/drive/MyDrive/AI-Song}"
 GPU="${GPU:-T4}"
 SESSION="${SESSION:-cover-$(date +%H%M%S)}"
@@ -20,7 +18,7 @@ MOUNT_DRIVE="${MOUNT_DRIVE:-0}"
 AUTO_SETUP="${AUTO_SETUP:-1}"
 
 SONG=""
-MODEL="dafeiyu.pth"
+MODEL="voice.pth"
 KEY="0"
 PITCH="0"
 CHORUS="0"
@@ -44,12 +42,12 @@ while [[ $# -gt 0 ]]; do
     --no-karaoke) NO_KARAOKE="1"; shift 1 ;;
     --out) OUT="$2"; shift 2 ;;
     -s|--session) SESSION="$2"; shift 2 ;;
-    *) echo "未知参数: $1" >&2; exit 2 ;;
+    *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 
 if [[ -z "$SONG" ]]; then
-  echo "用法: $0 --song <本地音频或URL> [--model dafeiyu.pth] [--chorus] [--out ./cover_master.mp3]" >&2
+  echo "Usage: $0 --song <local_audio_or_url> [--model voice.pth] [--chorus] [--out ./cover_master.mp3]" >&2
   exit 2
 fi
 
@@ -63,7 +61,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-echo "[server] 启动 Colab ($GPU) 会话: $SESSION"
+echo "[server] Starting Colab ($GPU) session: $SESSION"
 "$COLAB_BIN" --auth=oauth2 new --gpu "$GPU" -s "$SESSION"
 
 if [[ "$MOUNT_DRIVE" == "1" ]]; then
@@ -144,14 +142,14 @@ PYEOF
 REMOTE_SONG="$SONG"
 if [[ ! "$SONG" =~ ^https?:// ]]; then
   if [[ ! -f "$SONG" ]]; then
-    echo "找不到本地音频: $SONG" >&2
+    echo "Local audio not found: $SONG" >&2
     exit 2
   fi
   SIZE_BYTES=$(wc -c < "$SONG")
   UPLOAD_SRC="$SONG"
   if (( SIZE_BYTES > 10485760 )) && command -v ffmpeg >/dev/null 2>&1; then
     TMP_MP3="/tmp/colab_upload_$(date +%s).mp3"
-    echo "[server] 音频超过 10MB，正在压缩为 320k MP3 节省 3M 上行带宽..."
+    echo "[server] Audio > 10MB; transcoding to 320k MP3 before upload..."
     ffmpeg -y -i "$SONG" -b:a 320k "$TMP_MP3" >/dev/null 2>&1
     UPLOAD_SRC="$TMP_MP3"
   fi
@@ -237,4 +235,4 @@ if [[ "$OUT_EXT" == "mp3" ]]; then
 else
   "$COLAB_BIN" --auth=oauth2 download -s "$SESSION" "$REMOTE_WORK/master.wav" "$OUT"
 fi
-echo "[server] 翻唱完成并已拉回: $OUT"
+echo "[server] Cover finished and downloaded: $OUT"
