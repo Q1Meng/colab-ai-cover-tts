@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """把本地翻唱素材整理成「可直接上传 Drive」的目录树。
 
-为什么需要它：Colab 上跑 Linux，而本地是 Windows。直接把整个 E:\\AI-Song 传上去
+为什么需要它：Colab 上跑 Linux，而本地开发机常见为 Windows。直接把整个本地项目传上去
 会带上几十 GB 的 venv 和 .exe —— 那些在 Linux 上完全用不了，白占 Drive 空间
 和上传时间。
 
@@ -17,6 +17,7 @@
 """
 
 import argparse
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -27,12 +28,12 @@ except Exception:
     pass
 
 源 = {
-    "AI-Song": Path(r"E:\AI-Song"),
-    "RVC": Path(r"E:\AI-Song\rvc\runtime"),
-    "MSST": Path(r"E:\AI-Song\01_人声分离_MSST-GUI"),
-    "TTS": Path(r"D:\surfcore\state\voice-packs\voice-local"),
+    "AI-Song": Path(os.environ.get("AI_SONG_DIR", "./local_assets")),
+    "RVC": Path(os.environ.get("RVC_DIR", "./local_assets/rvc")),
+    "MSST": Path(os.environ.get("MSST_DIR", "./local_assets/msst")),
+    "TTS": Path(os.environ.get("TTS_DIR", "./local_assets/tts")),
 }
-目标 = Path(r"C:\Users\栖梦\Documents\deepseek-harness\default-workspace\colab-upload")
+目标 = Path(os.environ.get("COLAB_UPLOAD_DIR", "./colab-upload"))
 
 # ── 要拷的文件（相对各自的源根）──
 清单 = [
