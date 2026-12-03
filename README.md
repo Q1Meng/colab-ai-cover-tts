@@ -1,6 +1,10 @@
 # Colab AI Cover & Multi-Engine Emotional TTS Workflows
 
-轻量级、面向 **Google Colab (T4 16 GB) + 远程 CLI 调度（`google-colab-cli`）** 的 AI 翻唱与多引擎真实情绪语音合成工作流仓库。
+轻量级、面向 **Google Colab Tesla T4 (16 GB)** 云算力与远程 CLI 调度（`google-colab-cli`）的 AI 翻唱与多引擎真实情绪语音合成工作流仓库。
+
+> **推荐算力与使用须知**
+> - **推荐硬件**：**Google Colab Tesla T4（16 GB VRAM，Turing 架构 `cc=7.5`）**，工作流已针对 T4 的 `fp16` / `fp32` 与 PyTorch `sdpa` 做好兼容适配，无需 `bf16` 或 `flash-attn`。
+> - **不含个人音色文件**：本仓库**不附带**任何个人音色包、参考干声或已训练的 RVC 模型权重（`.pth` / `.index` / `.wav`）。如需使用，请自行寻找公开合规音色或使用自己的素材训练后放入对应目录。
 
 ## 核心特性
 
@@ -42,7 +46,7 @@
 python scripts/setup_colab.py --install-deps --download-models --engines indextts2,cosyvoice2,qwen3
 ```
 
-> 请将自训练 RVC `.pth` 音色模型放入 `models/` 或 `rvc/assets/weights/`，MSST 权重放入 `models/`。
+> 请自行准备或训练 RVC `.pth`（及可选 `.index`）音色模型并放入 `models/` 或 `rvc/assets/weights/`，MSST 分离权重放入 `models/`。
 
 ### 2. AI 翻唱（S1 ~ S6）
 
@@ -59,9 +63,10 @@ python pipeline.py \
 ### 3. 真实情绪语音合成（TTS）
 
 ```bash
+# 需自行在 voicepack/<name>/ 下准备参考音频与 voice.json，或直接用 --ref 指定参考音频
 python lib/tts_synth.py \
   --engine auto \
-  --voice-pack nene \
+  --voice-pack your_voice \
   --text "[温柔] 没关系，下次注意就好。[开心:0.85] 我们走吧[laughter]！" \
   --out ./tts_out.wav
 ```

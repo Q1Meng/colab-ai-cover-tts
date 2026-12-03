@@ -22,6 +22,7 @@ Thumbs.db
 /work/
 /in/
 /out/
+/voicepack/
 rvc/assets/
 rvc/logs/
 *.ckpt
@@ -35,4 +36,3 @@ rvc/logs/
 *.flac
 *.m4a
 *.wav
-!voicepack/**/*.wav
